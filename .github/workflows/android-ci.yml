@@ -28,12 +28,18 @@ jobs:
           distribution: "temurin"
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager | head -n1)"
+          echo "Using $SDKMANAGER"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
 
-      - name: Install NDK, CMake and glslang
+      - name: Install SDK packages, NDK, CMake and glslang
         run: |
           yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install "ndk;26.1.10909125" "cmake;3.22.1" > /dev/null
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1" > /dev/null
           sudo apt-get update -qq
           sudo apt-get install -y -qq glslang-tools
 
