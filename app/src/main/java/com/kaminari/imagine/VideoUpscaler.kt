@@ -66,12 +66,13 @@ object VideoUpscaler {
         shouldCancel: () -> Boolean,
         thermalStatus: () -> Int,
         onProgress: (frame: Long, total: Long, fraction: Float, etaMs: Long) -> Unit,
-        onPreview: (before: Bitmap?, after: Bitmap?) -> Unit
+        onPreview: (before: Bitmap?, after: Bitmap?) -> Unit,
+        onStage: (String) -> Unit = {}
     ): VideoOutcome = withContext(Dispatchers.IO) {
         try {
             Transcode(
                 context, uri, scale, model,
-                shouldCancel, thermalStatus, onProgress, onPreview
+                shouldCancel, thermalStatus, onProgress, onPreview, onStage
             ).run()
         } catch (e: VideoCanceledException) {
             VideoOutcome.Canceled
@@ -91,7 +92,8 @@ object VideoUpscaler {
         val shouldCancel: () -> Boolean,
         val thermalStatus: () -> Int,
         val onProgress: (Long, Long, Float, Long) -> Unit,
-        val onPreview: (Bitmap?, Bitmap?) -> Unit
+        val onPreview: (Bitmap?, Bitmap?) -> Unit,
+        val onStage: (String) -> Unit
     ) {
         private var videoPfd: ParcelFileDescriptor? = null
         private var audioPfd: ParcelFileDescriptor? = null
@@ -131,8 +133,10 @@ object VideoUpscaler {
                     throw IllegalStateException(preflight.errors.joinToString(" · "))
                 }
                 totalFrames = probed.frameEstimate
+                onStage("Opening video")
                 openExtractors()
                 setupMuxer(temp)
+                onStage("Decoding video")
                 decodeLoop()
                 finishEncoder()
                 stopEncoder()
@@ -142,6 +146,7 @@ object VideoUpscaler {
                 }
                 muxer?.release()
                 muxer = null
+                onStage("Saving to Movies/Imagine")
                 val saved = publish(temp)
                 temp.delete()
                 success = true
@@ -305,6 +310,7 @@ object VideoUpscaler {
 
             val rgba = Engine.imageToRgba(image)
                 ?: throw IllegalStateException("Cannot read decoder frame")
+            if (frameIndex == 0L) onStage("Upscaling first frame")
             val outRgba = Engine.processRgbaFrame(context, model, rgba, w, h)
                 ?: throw IllegalStateException("Upscaler failed on frame ${frameIndex + 1}")
 
@@ -371,6 +377,7 @@ object VideoUpscaler {
             encoder = codec
             encoderColorFormat = choice.colorFormat
             startedAt = SystemClock.elapsedRealtime()
+            onStage("Encoding video")
         }
 
         private fun feedEncoder(rgba: ByteArray, w: Int, h: Int, pts: Long) {

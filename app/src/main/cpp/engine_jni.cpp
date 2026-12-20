@@ -214,6 +214,19 @@ static inline uint8_t clamp_u8(int v) {
     return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
 }
 
+// Verify that every index the conversion will touch fits inside the direct
+// buffer. A bad stride/offset must fail the call, never write out of bounds.
+static bool plane_fits(JNIEnv* env, jobject buffer, jint offset, jint rowStride,
+                       jint pixelStride, int width, int height) {
+    if (!buffer || width <= 0 || height <= 0) return false;
+    jlong capacity = env->GetDirectBufferCapacity(buffer);
+    if (capacity < 0) return false;
+    int64_t last = (int64_t)offset
+        + (int64_t)(height - 1) * rowStride
+        + (int64_t)(width - 1) * pixelStride + 1;
+    return last <= capacity;
+}
+
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_kaminari_imagine_Engine_yuvToRgba(JNIEnv* env, jobject,
                                           jobject yBuf, jint yOff, jint yRow, jint yPix,
@@ -226,6 +239,11 @@ Java_com_kaminari_imagine_Engine_yuvToRgba(JNIEnv* env, jobject,
     uint8_t* uBase = (uint8_t*)env->GetDirectBufferAddress(uBuf);
     uint8_t* vBase = (uint8_t*)env->GetDirectBufferAddress(vBuf);
     if (!yBase || !uBase || !vBase) return nullptr;
+    if (!plane_fits(env, yBuf, yOff, yRow, yPix, cropLeft + width, cropTop + height) ||
+        !plane_fits(env, uBuf, uOff, uRow, uPix, (cropLeft + width + 1) / 2, (cropTop + height + 1) / 2) ||
+        !plane_fits(env, vBuf, vOff, vRow, vPix, (cropLeft + width + 1) / 2, (cropTop + height + 1) / 2)) {
+        return nullptr;
+    }
     const uint8_t* yPlane = yBase + yOff;
     const uint8_t* uPlane = uBase + uOff;
     const uint8_t* vPlane = vBase + vOff;
@@ -325,6 +343,11 @@ Java_com_kaminari_imagine_Engine_rgbaToImagePlanes(JNIEnv* env, jobject,
     uint8_t* uBase = (uint8_t*)env->GetDirectBufferAddress(uBuf);
     uint8_t* vBase = (uint8_t*)env->GetDirectBufferAddress(vBuf);
     if (!yBase || !uBase || !vBase) return JNI_FALSE;
+    if (!plane_fits(env, yBuf, yOff, yRow, yPix, width, height) ||
+        !plane_fits(env, uBuf, uOff, uRow, uPix, (width + 1) / 2, (height + 1) / 2) ||
+        !plane_fits(env, vBuf, vOff, vRow, vPix, (width + 1) / 2, (height + 1) / 2)) {
+        return JNI_FALSE;
+    }
     uint8_t* yPlane = yBase + yOff;
     uint8_t* uPlane = uBase + uOff;
     uint8_t* vPlane = vBase + vOff;

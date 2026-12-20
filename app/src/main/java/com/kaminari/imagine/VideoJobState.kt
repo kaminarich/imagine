@@ -89,6 +89,19 @@ object VideoJobState {
         _state.value = current.copy(message = text, updatedAt = System.currentTimeMillis())
     }
 
+    /** Stage marker persisted immediately, so a native crash still leaves a clue. */
+    fun stage(context: Context, text: String) {
+        val current = _state.value
+        if (current.phase != Phase.RUNNING) return
+        _state.value = current.copy(message = text, updatedAt = System.currentTimeMillis())
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString("lastStage", text)
+                .putLong("lastStageAt", System.currentTimeMillis())
+                .apply()
+        }
+    }
+
     fun finish(
         context: Context,
         phase: Phase,
@@ -124,7 +137,10 @@ object VideoJobState {
         val status = Status(
             phase = if (parsed == Phase.RUNNING) Phase.INTERRUPTED else parsed,
             message = if (parsed == Phase.RUNNING) {
-                "The previous video job was interrupted by the system. No output was saved."
+                val stage = prefs.getString("lastStage", null)
+                "The previous video job was interrupted by the system" +
+                    (if (stage != null) " during: $stage" else "") +
+                    ". No output was saved."
             } else {
                 prefs.getString("message", "") ?: ""
             },

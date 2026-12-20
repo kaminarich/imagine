@@ -141,7 +141,8 @@ class VideoUpscaleService : Service() {
                     updateProgressNotification(null, VideoJobState.state.value, force = false)
                 }
             },
-            onPreview = { before, after -> VideoPreviewHolder.set(before, after) }
+            onPreview = { before, after -> VideoPreviewHolder.set(before, after) },
+            onStage = { text -> VideoJobState.stage(this, text) }
         )
 
         when (outcome) {
