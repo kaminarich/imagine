@@ -129,7 +129,7 @@ object CrashReporter {
         if (Build.VERSION.SDK_INT < 30) return
         try {
             val am = context.getSystemService(ActivityManager::class.java)
-            val infos = am.getHistoricalProcessExitInfos() ?: return
+            val infos = am.getHistoricalProcessExitReasons(context.packageName, 0, 20) ?: return
             val pkg = context.packageName
             val prefs = context.getSharedPreferences("crash_export", Context.MODE_PRIVATE)
             var newest = prefs.getLong("last_exit_ts", 0L)
