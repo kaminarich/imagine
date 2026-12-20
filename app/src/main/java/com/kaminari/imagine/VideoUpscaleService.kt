@@ -13,6 +13,8 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -34,6 +36,7 @@ class VideoUpscaleService : Service() {
     companion object {
         private const val CHANNEL_ID = "video_upscale"
         private const val NOTIFICATION_ID = 42
+        private const val TAG = "VideoUpscaleService"
         private const val ACTION_START = "com.kaminari.imagine.action.START_VIDEO"
         private const val ACTION_CANCEL = "com.kaminari.imagine.action.CANCEL_VIDEO"
         private const val EXTRA_URI = "uri"
@@ -89,7 +92,16 @@ class VideoUpscaleService : Service() {
             }
             ACTION_START -> {
                 if (job?.isActive == true) return START_NOT_STICKY
-                startForegroundNow()
+                try {
+                    startForegroundNow()
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Cannot enter foreground", e)
+                    Toast.makeText(
+                        this, "Cannot start video service: ${e.message}", Toast.LENGTH_LONG
+                    ).show()
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 val uri = intent.getStringExtra(EXTRA_URI)?.let(Uri::parse)
                 val scale = intent.getIntExtra(EXTRA_SCALE, 0)
                 val modelIndex = intent.getIntExtra(EXTRA_MODEL_INDEX, -1)
@@ -146,8 +158,10 @@ class VideoUpscaleService : Service() {
             }
             is VideoOutcome.Canceled -> {
                 VideoJobState.finish(this, VideoJobState.Phase.CANCELED, "Video upscale canceled")
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
+                runCatching {
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
+                }
             }
             is VideoOutcome.ThermalStop -> {
                 val message = when (outcome.status) {
@@ -225,7 +239,9 @@ class VideoUpscaleService : Service() {
     }
 
     private fun showTerminalNotification(title: String, text: String) {
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        runCatching {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
         val notification = buildNotification(
             title, text, indeterminate = false, ongoing = false, showCancel = false
         )
@@ -277,8 +293,9 @@ class VideoUpscaleService : Service() {
     private fun notifySafely(notification: Notification) {
         try {
             NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification)
-        } catch (e: SecurityException) {
-            // POST_NOTIFICATIONS denied: the foreground service still runs.
+        } catch (e: Throwable) {
+            // POST_NOTIFICATIONS denied or OEM notification limit: the job still runs.
+            Log.w(TAG, "Notification update failed", e)
         }
     }
 

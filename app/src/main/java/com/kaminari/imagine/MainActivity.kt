@@ -1415,7 +1415,7 @@ internal fun PrimaryButton(
             .clip(RoundedCornerShape(14.dp))
             .background(Brush.verticalGradient(listOf(Brand, BrandDark)))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 15.dp),
+            .padding(horizontal = 18.dp, vertical = 15.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -1443,7 +1443,7 @@ internal fun SecondaryButton(
             .background(SurfaceFlat)
             .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(

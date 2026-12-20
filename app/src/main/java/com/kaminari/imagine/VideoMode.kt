@@ -176,7 +176,8 @@ internal fun VideoScreen(engineReady: Boolean) {
                     PrimaryButton(
                         label = "Upscale Video",
                         onClick = { showConfirm = true },
-                        enabled = preflight?.ok == true && selectedModel != null && engineReady
+                        enabled = preflight?.ok == true && selectedModel != null && engineReady,
+                        modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(10.dp))
                     SecondaryButton(
@@ -242,13 +243,6 @@ internal fun VideoScreen(engineReady: Boolean) {
             confirmButton = {
                 TextButton(onClick = {
                     showConfirm = false
-                    if (Build.VERSION.SDK_INT >= 33 &&
-                        ContextCompat.checkSelfPermission(
-                            context, Manifest.permission.POST_NOTIFICATIONS
-                        ) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
                     val needsWrite = Build.VERSION.SDK_INT < 29 &&
                         ContextCompat.checkSelfPermission(
                             context, Manifest.permission.WRITE_EXTERNAL_STORAGE
@@ -262,9 +256,28 @@ internal fun VideoScreen(engineReady: Boolean) {
                         ).show()
                     } else {
                         val modelIndex = Engine.MODELS.indexOf(modelValue)
-                        if (selectedUri != null && modelIndex >= 0) {
-                            VideoUpscaleService.start(context, selectedUri!!, scale, modelIndex)
+                        val source = selectedUri
+                        if (source != null && modelIndex >= 0) {
+                            runCatching {
+                                VideoUpscaleService.start(context, source, scale, modelIndex)
+                            }.onFailure {
+                                Toast.makeText(
+                                    context,
+                                    "Cannot start video service: ${it.message}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         }
+                    }
+                    // Ask for notification permission only after the foreground
+                    // service has been requested; the permission dialog can make
+                    // the activity non-visible and block FGS starts on Android 12+.
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.POST_NOTIFICATIONS
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }) {
                     Text("Start", color = BrandDark, fontWeight = FontWeight.Bold)
