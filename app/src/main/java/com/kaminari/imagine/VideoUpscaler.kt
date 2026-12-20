@@ -5,7 +5,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.media.ImageReader
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -101,7 +100,6 @@ object VideoUpscaler {
         private var audioExtractor: MediaExtractor? = null
         private var decoder: MediaCodec? = null
         private var encoder: MediaCodec? = null
-        private var imageReader: ImageReader? = null
         private var muxer: MediaMuxer? = null
 
         private var muxerStarted = false
@@ -234,14 +232,10 @@ object VideoUpscaler {
             val extractor = videoExtractor!!
             val format = extractor.getTrackFormat(videoSourceTrack)
             val mime = format.stringOr(MediaFormat.KEY_MIME, "video/avc")
-            val w = format.intOr(MediaFormat.KEY_WIDTH).takeIf { it > 0 }
-                ?: info?.codedWidth ?: throw IllegalStateException("Bad video size")
-            val h = format.intOr(MediaFormat.KEY_HEIGHT).takeIf { it > 0 }
-                ?: info?.codedHeight ?: throw IllegalStateException("Bad video size")
-            val reader = ImageReader.newInstance(w, h, android.graphics.ImageFormat.YUV_420_888, 3)
-            imageReader = reader
             val codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(format, reader.surface, null, 0)
+            // ByteBuffer output, not Surface/ImageReader: we need CPU-visible YUV
+            // planes for the upscaler, and this avoids ImageReader plane bugs.
+            codec.configure(format, null, null, 0)
             codec.start()
             decoder = codec
             return codec
@@ -251,7 +245,6 @@ object VideoUpscaler {
 
         private fun decodeLoop() {
             val codec = setupDecoder()
-            val reader = imageReader!!
             val bufferInfo = MediaCodec.BufferInfo()
             val extractor = videoExtractor!!
             var inputDone = false
@@ -281,17 +274,17 @@ object VideoUpscaler {
                     MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
                     else -> if (outIndex >= 0) {
-                        val render = bufferInfo.size != 0
                         val pts = bufferInfo.presentationTimeUs
-                        codec.releaseOutputBuffer(outIndex, render)
-                        if (render) {
-                            val image = reader.acquireNextImage()
-                                ?: throw IllegalStateException("Decoder produced no image")
+                        if (bufferInfo.size != 0) {
+                            val image = codec.getOutputImage(outIndex)
+                                ?: throw IllegalStateException("Decoder has no image output")
                             try {
                                 processFrame(image, pts)
                             } finally {
-                                image.close()
+                                codec.releaseOutputBuffer(outIndex, false)
                             }
+                        } else {
+                            codec.releaseOutputBuffer(outIndex, false)
                         }
                         if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
                             outputDone = true
@@ -576,8 +569,6 @@ object VideoUpscaler {
             runCatching { decoder?.stop() }
             runCatching { decoder?.release() }
             decoder = null
-            runCatching { imageReader?.close() }
-            imageReader = null
             if (muxerStarted) runCatching { muxer?.stop() }
             muxerStarted = false
             runCatching { muxer?.release() }
