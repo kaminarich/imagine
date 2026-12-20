@@ -109,7 +109,7 @@ class VideoUpscaleService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun runJob(uri: Uri, scale: Int, model: Engine.ModelInfo) {
+    private suspend fun runJob(uri: Uri, scale: Int, model: Engine.ModelInfo) {
         try {
         VideoJobState.begin(this, uri.toString(), scale, model.label)
         updateProgressNotification("Preparing video…", VideoJobState.state.value, force = true)

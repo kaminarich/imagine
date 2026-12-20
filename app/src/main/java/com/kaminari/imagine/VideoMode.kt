@@ -110,8 +110,8 @@ internal fun VideoScreen(engineReady: Boolean) {
             runCatching { VideoProbe.preflight(context, current, scale) }.getOrNull()
         }
         val models = Engine.MODELS.filter { it.scale == scale }
-        val current = selectedModel
-        if (current == null || models.none { it == current }) selectedModel = defaultModel(scale)
+        val selectedNow = selectedModel
+        if (selectedNow == null || models.none { it == selectedNow }) selectedModel = defaultModel(scale)
     }
 
     val models = remember(scale) { Engine.MODELS.filter { it.scale == scale } }

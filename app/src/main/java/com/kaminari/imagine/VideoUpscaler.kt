@@ -445,6 +445,7 @@ object VideoUpscaler {
                     outIndex >= 0 -> {
                         idleLoops = 0
                         val buffer = codec.getOutputBuffer(outIndex)
+                            ?: throw IllegalStateException("Encoder output buffer unavailable")
                         if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
                             bufferInfo.size = 0
                         }
