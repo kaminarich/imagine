@@ -190,11 +190,8 @@ class VideoUpscaleService : Service() {
         }
     }
 
-    private fun foregroundType(): Int = when {
-        Build.VERSION.SDK_INT >= 34 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
-        Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        else -> 0
-    }
+    private fun foregroundType(): Int =
+        if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
 
     private fun startForegroundNow() {
         val notification = buildNotification(
