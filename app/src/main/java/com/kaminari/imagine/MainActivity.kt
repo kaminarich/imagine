@@ -61,17 +61,19 @@ import kotlin.math.sin
 // ── Design tokens ──────────────────────────────────────────────────────────
 
 // Single brand palette: lavender primary, warm neutrals, WCAG-AA text
-private val Brand = Color(0xFF8B7CC7)          // primary action
-private val BrandDark = Color(0xFF6E5FB1)      // pressed/gradient end
-private val BrandContainer = Color(0xFFE9E1F5)
-private val OnBrand = Color(0xFFFFFFFF)
-private val Bg = Color(0xFFFDF6F0)             // app background
-private val SurfaceFlat = Color(0xFFFFFFFF)    // control card surface
-private val SurfaceInset = Color(0xFFF1EAE3)   // recessed wells (chips, fields)
-private val BorderSubtle = Color(0xFFE3D9CF)
-private val TextPrimary = Color(0xFF3D362E)    // high contrast body
-private val TextSecondary = Color(0xFF6B6259)  // AA-compliant secondary
-private val TextOnBrand = Color(0xFFFFFFFF)
+internal val Brand = Color(0xFF8B7CC7)          // primary action
+internal val BrandDark = Color(0xFF6E5FB1)      // pressed/gradient end
+internal val BrandContainer = Color(0xFFE9E1F5)
+internal val OnBrand = Color(0xFFFFFFFF)
+internal val Bg = Color(0xFFFDF6F0)             // app background
+internal val SurfaceFlat = Color(0xFFFFFFFF)    // control card surface
+internal val SurfaceInset = Color(0xFFF1EAE3)   // recessed wells (chips, fields)
+internal val BorderSubtle = Color(0xFFE3D9CF)
+internal val TextPrimary = Color(0xFF3D362E)    // high contrast body
+internal val TextSecondary = Color(0xFF6B6259)  // AA-compliant secondary
+internal val TextOnBrand = Color(0xFFFFFFFF)
+
+internal enum class AppMode { Photo, Video }
 
 // ── Activity ───────────────────────────────────────────────────────────────
 
@@ -93,6 +95,7 @@ class MainActivity : ComponentActivity() {
     private var useCustomResolution by mutableStateOf(false)
     private var cloudApiKey by mutableStateOf("")
     private var enhanceProgress by mutableFloatStateOf(0f)
+    private var mode by mutableStateOf(AppMode.Photo)
     private var crashReporter: CrashReporter? = null
 
     override fun attachBaseContext(newBase: android.content.Context) {
@@ -196,12 +199,21 @@ class MainActivity : ComponentActivity() {
         ) {
             // ── Compact header: single row ──
             CompactHeader(
+                mode = mode,
                 useCloud = useCloud,
                 gpuReady = engineReady,
                 onEngineChange = { useCloud = it }
             )
 
+            Spacer(Modifier.height(8.dp))
+            ModeTabs(mode = mode, onChange = { mode = it })
             Spacer(Modifier.height(12.dp))
+
+            if (mode == AppMode.Video) {
+                VideoScreen(engineReady = engineReady)
+                Spacer(Modifier.height(24.dp))
+                return@Column
+            }
 
             // ── Preview canvas ──
             if (selectedBitmap == null) {
@@ -334,7 +346,7 @@ class MainActivity : ComponentActivity() {
                         return@withContext
                     }
                     processingStatus = "Enhancing…"
-                    val result = Engine.process(bitmap) { fraction ->
+                    val result = Engine.enhance(context, selectedModel, bitmap) { fraction ->
                         enhanceProgress = fraction
                         processingStatus = "Enhancing… ${(fraction * 100).toInt()}%"
                     }
@@ -464,7 +476,7 @@ class MainActivity : ComponentActivity() {
 private const val MAX_DISPLAY_EDGE = 4096
 
 @Composable
-private fun rememberDisplayBitmap(bitmap: Bitmap): Bitmap {
+internal fun rememberDisplayBitmap(bitmap: Bitmap): Bitmap {
     val longest = maxOf(bitmap.width, bitmap.height)
     return remember(bitmap) {
         if (longest <= MAX_DISPLAY_EDGE) {
@@ -486,6 +498,7 @@ private fun rememberDisplayBitmap(bitmap: Bitmap): Bitmap {
 /** One-line header: title, engine toggle, GPU badge. */
 @Composable
 private fun CompactHeader(
+    mode: AppMode,
     useCloud: Boolean,
     gpuReady: Boolean,
     onEngineChange: (Boolean) -> Unit
@@ -514,21 +527,72 @@ private fun CompactHeader(
 
         Spacer(Modifier.weight(1f))
 
-        // Segmented engine toggle
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(SurfaceInset)
-                .padding(2.dp)
-        ) {
-            HeaderSegment("Device", !useCloud, enabled = gpuReady) { onEngineChange(false) }
-            HeaderSegment("Cloud", useCloud, enabled = true) { onEngineChange(true) }
+        if (mode == AppMode.Photo) {
+            // Segmented engine toggle
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(SurfaceInset)
+                    .padding(2.dp)
+            ) {
+                HeaderSegment("Device", !useCloud, enabled = gpuReady) { onEngineChange(false) }
+                HeaderSegment("Cloud", useCloud, enabled = true) { onEngineChange(true) }
+            }
+        } else {
+            Text(
+                "On-device",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BrandDark,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(BrandContainer)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun HeaderSegment(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun ModeTabs(mode: AppMode, onChange: (AppMode) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfaceInset)
+            .padding(3.dp)
+    ) {
+        ModeTab("Photo", mode == AppMode.Photo, Modifier.weight(1f)) { onChange(AppMode.Photo) }
+        ModeTab("Video", mode == AppMode.Video, Modifier.weight(1f)) { onChange(AppMode.Video) }
+    }
+}
+
+@Composable
+private fun ModeTab(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) SurfaceFlat else Color.Transparent)
+            .clickable { onClick() }
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) BrandDark else TextSecondary
+        )
+    }
+}
+
+@Composable
+internal fun HeaderSegment(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
@@ -774,7 +838,7 @@ private fun WaterFillProgress(
  * Double-tap toggles 1:1 zoom for pixel peeping.
  */
 @Composable
-private fun CompareCanvas(
+internal fun CompareCanvas(
     before: Bitmap,
     after: Bitmap,
     sliderPosition: Float,
@@ -924,7 +988,7 @@ private fun CompareCanvas(
 
 /** Flat white card with a single hairline border — no nested boxes. */
 @Composable
-private fun FlatCard(
+internal fun FlatCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -940,7 +1004,7 @@ private fun FlatCard(
 
 /** Card section label — consistent typography. */
 @Composable
-private fun SectionLabel(text: String) {
+internal fun SectionLabel(text: String) {
     Text(
         text,
         fontSize = 12.sp,
@@ -1118,9 +1182,15 @@ private object SelectedBitmapHolder {
 }
 
 @Composable
-private fun PresetChip(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun PresetChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    enabled: Boolean = true
+) {
     Box(
         modifier = Modifier
+            .alpha(if (enabled) 1f else 0.45f)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) BrandContainer else SurfaceInset)
             .border(
@@ -1128,7 +1198,7 @@ private fun PresetChip(label: String, selected: Boolean, onClick: () -> Unit) {
                 if (selected) Brand else BorderSubtle,
                 RoundedCornerShape(10.dp)
             )
-            .clickable { onClick() }
+            .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Text(
@@ -1332,7 +1402,7 @@ private fun ActionFlow(
 
 /** Brand primary button — the single strong color on screen. */
 @Composable
-private fun PrimaryButton(
+internal fun PrimaryButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1360,7 +1430,7 @@ private fun PrimaryButton(
 
 /** Neutral secondary button — outline style. */
 @Composable
-private fun SecondaryButton(
+internal fun SecondaryButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,

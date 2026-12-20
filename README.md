@@ -11,6 +11,7 @@ AI image enhancer for Android — skeuomorphic pastel UI, on-device Vulkan GPU i
 - **Models bundled:** realesr-animevideov3 ×2/×3/×4 (fast, small). Photo-grade `realesrgan-x4plus` (64 MB) and `x4plus-anime` (17 MB) are bundled at build time by CI.
 - **Before/after comparison** — draggable slider over the result.
 - **Scale options** — multiplier (2×/3×/4×) or exact target resolution (e.g. `1920x1080`).
+- **Video upscaling (on-device)** — pick a video, preview its metadata and first frame, then upscale frame by frame with MediaCodec + the same ncnn Vulkan engine. Runs in a foreground service with progress, ETA and cancel; the audio track is copied through untouched and the result is saved to `Movies/Imagine`.
 - **Save** to `Pictures/Imagine` via MediaStore.
 
 ## Building

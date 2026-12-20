@@ -2,6 +2,7 @@ package com.kaminari.imagine
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.Image
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
@@ -33,6 +34,25 @@ object Engine {
     external fun processImage(input: ByteArray, width: Int, height: Int, progressSink: Any?): ByteArray?
     external fun destroy()
 
+    // Stateless colour-space helpers used by the video pipeline (engine_jni.cpp).
+    external fun yuvToRgba(
+        yBuffer: ByteBuffer, yOffset: Int, yRowStride: Int, yPixelStride: Int,
+        uBuffer: ByteBuffer, uOffset: Int, uRowStride: Int, uPixelStride: Int,
+        vBuffer: ByteBuffer, vOffset: Int, vRowStride: Int, vPixelStride: Int,
+        width: Int, height: Int, cropLeft: Int, cropTop: Int
+    ): ByteArray?
+
+    external fun rgbaToYuv420(
+        rgba: ByteArray, width: Int, height: Int, semiPlanar: Boolean
+    ): ByteArray?
+
+    external fun rgbaToImagePlanes(
+        rgba: ByteArray, width: Int, height: Int,
+        yBuffer: ByteBuffer, yOffset: Int, yRowStride: Int, yPixelStride: Int,
+        uBuffer: ByteBuffer, uOffset: Int, uRowStride: Int, uPixelStride: Int,
+        vBuffer: ByteBuffer, vOffset: Int, vRowStride: Int, vPixelStride: Int
+    ): Boolean
+
     /** True if the native library loaded successfully. */
     val nativeAvailable: Boolean get() = loaded
 
@@ -56,9 +76,11 @@ object Engine {
     )
 
     private var initialized = false
+    private val lock = Any()
+    private var loadedKey: String? = null
 
     /** Initialize Vulkan and extract bundled models from assets to filesDir. */
-    fun init(context: Context): Boolean {
+    fun init(context: Context): Boolean = synchronized(lock) {
         if (initialized) return true
         if (!nativeAvailable) return false
         return try {
@@ -106,38 +128,97 @@ object Engine {
         }
     }
 
-    fun load(context: Context, model: ModelInfo): Boolean {
+    fun load(context: Context, model: ModelInfo): Boolean = synchronized(lock) {
+        loadLocked(context, model)
+    }
+
+    /** Load [model] unless it is already resident. Caller must hold [lock]. */
+    private fun loadLocked(context: Context, model: ModelInfo): Boolean {
         if (!nativeAvailable) return false
         if (!ensureModelExtracted(context, model)) return false
+        val key = "${model.assetParam}|${model.assetBin}|${model.scale}|${model.prepadding}"
+        if (loadedKey == key) return true
         val dir = File(context.filesDir, "models")
         return try {
-            loadModel(
+            val ok = loadModel(
                 File(dir, File(model.assetParam).name).absolutePath,
                 File(dir, File(model.assetBin).name).absolutePath,
                 model.scale, 0, model.prepadding
             )
+            loadedKey = if (ok) key else null
+            ok
         } catch (e: Throwable) {
             Log.e(TAG, "loadModel failed", e)
+            loadedKey = null
             false
         }
     }
 
     /** Enhance a bitmap. Returns upscaled bitmap or null on failure. */
-    fun process(bitmap: Bitmap, onProgress: (Float) -> Unit = {}): Bitmap? {
-        if (!nativeAvailable) return null
+    fun process(bitmap: Bitmap, onProgress: (Float) -> Unit = {}): Bitmap? = synchronized(lock) {
+        processBitmapLocked(bitmap, onProgress)
+    }
+
+    /** Load [model] and enhance [bitmap] without another caller swapping the model in between. */
+    fun enhance(
+        context: Context,
+        model: ModelInfo,
+        bitmap: Bitmap,
+        onProgress: (Float) -> Unit = {}
+    ): Bitmap? = synchronized(lock) {
+        if (!loadLocked(context, model)) return null
+        processBitmapLocked(bitmap, onProgress)
+    }
+
+    /** Load [model] and upscale raw RGBA bytes (video frames). */
+    fun processRgbaFrame(
+        context: Context,
+        model: ModelInfo,
+        rgba: ByteArray,
+        width: Int,
+        height: Int,
+        onProgress: (Float) -> Unit = {}
+    ): ByteArray? = synchronized(lock) {
+        if (!loadLocked(context, model)) return null
+        processRgbaLocked(rgba, width, height, onProgress)
+    }
+
+    fun processRgba(
+        rgba: ByteArray,
+        width: Int,
+        height: Int,
+        onProgress: (Float) -> Unit = {}
+    ): ByteArray? = synchronized(lock) {
+        processRgbaLocked(rgba, width, height, onProgress)
+    }
+
+    private fun processBitmapLocked(bitmap: Bitmap, onProgress: (Float) -> Unit): Bitmap? {
         val w = bitmap.width
         val h = bitmap.height
+        val rgba = ByteArray(w * h * 4)
+        bitmap.copyPixelsToBuffer(ByteBuffer.wrap(rgba))
+        val outBytes = processRgbaLocked(rgba, w, h, onProgress) ?: return null
+        val scale = derivedScale(outBytes.size, w, h) ?: return null
+        val outBitmap = Bitmap.createBitmap(w * scale, h * scale, Bitmap.Config.ARGB_8888)
+        outBitmap.copyPixelsFromBuffer(ByteBuffer.wrap(outBytes))
+        return outBitmap
+    }
+
+    private fun processRgbaLocked(
+        rgba: ByteArray,
+        width: Int,
+        height: Int,
+        onProgress: (Float) -> Unit
+    ): ByteArray? {
+        if (!nativeAvailable) return null
+        if (width <= 0 || height <= 0 || rgba.size < width.toLong() * height * 4) return null
 
         // refuse inputs whose upscaled result would exceed ~256MB
         // (native side allocates w*h*4 in, w*h*scale^2*4 out)
-        if (w.toLong() * h * 4 > 256L * 1024 * 1024) {
-            Log.e(TAG, "Input too large: $w x $h")
+        if (width.toLong() * height * 4 > 256L * 1024 * 1024) {
+            Log.e(TAG, "Input too large: $width x $height")
             return null
         }
-
-        // ARGB_8888 bitmaps copy out as RGBA bytes via copyPixelsToBuffer
-        val rgba = ByteArray(w * h * 4)
-        bitmap.copyPixelsToBuffer(ByteBuffer.wrap(rgba))
 
         val sink = object {
             @Suppress("unused")
@@ -145,26 +226,59 @@ object Engine {
         }
 
         val outBytes = try {
-            processImage(rgba, w, h, sink) ?: return null
+            processImage(rgba, width, height, sink) ?: return null
         } catch (e: Throwable) {
             Log.e(TAG, "processImage failed", e)
             return null
         }
 
-        // output size = (w*scale) * (h*scale) * 4  =>  scale = sqrt(size / (w*h*4))
-        val rawScale = outBytes.size.toDouble() / (w * h * 4)
-        val scale = kotlin.math.round(kotlin.math.sqrt(rawScale)).toInt()
-        if (scale < 2 || w * scale * h * scale * 4L != outBytes.size.toLong()) {
-            Log.e(TAG, "Unexpected output size: ${outBytes.size} for ${w}x${h} (derived scale=$scale)")
+        if (derivedScale(outBytes.size, width, height) == null) {
+            Log.e(TAG, "Unexpected output size: ${outBytes.size} for ${width}x${height}")
             return null
         }
-
-        val outBitmap = Bitmap.createBitmap(w * scale, h * scale, Bitmap.Config.ARGB_8888)
-        outBitmap.copyPixelsFromBuffer(ByteBuffer.wrap(outBytes))
-        return outBitmap
+        return outBytes
     }
 
-    fun cleanup() {
+    /** output size = (w*scale) * (h*scale) * 4  =>  scale = sqrt(size / (w*h*4)) */
+    private fun derivedScale(outSize: Int, w: Int, h: Int): Int? {
+        val rawScale = outSize.toDouble() / (w.toLong() * h * 4)
+        val scale = kotlin.math.round(kotlin.math.sqrt(rawScale)).toInt()
+        if (scale < 2 || w.toLong() * scale * h * scale * 4L != outSize.toLong()) return null
+        return scale
+    }
+
+    // ── Video frame helpers ────────────────────────────────────────────────
+
+    /** Convert a YUV_420_888 decoder image into tightly packed RGBA. */
+    fun imageToRgba(image: Image): ByteArray? {
+        val crop = image.cropRect
+        val p = image.planes
+        if (p.size < 3) return null
+        val y = p[0]; val u = p[1]; val v = p[2]
+        return yuvToRgba(
+            y.buffer, y.buffer.position(), y.rowStride, y.pixelStride,
+            u.buffer, u.buffer.position(), u.rowStride, u.pixelStride,
+            v.buffer, v.buffer.position(), v.rowStride, v.pixelStride,
+            crop.width(), crop.height(), crop.left, crop.top
+        )
+    }
+
+    /** Write tightly packed RGBA into a MediaCodec input image's YUV planes. */
+    fun rgbaToImage(image: Image, rgba: ByteArray, width: Int, height: Int): Boolean {
+        val p = image.planes
+        if (p.size < 3) return false
+        val y = p[0]; val u = p[1]; val v = p[2]
+        return rgbaToImagePlanes(
+            rgba, width, height,
+            y.buffer, y.buffer.position(), y.rowStride, y.pixelStride,
+            u.buffer, u.buffer.position(), u.rowStride, u.pixelStride,
+            v.buffer, v.buffer.position(), v.rowStride, v.pixelStride
+        )
+    }
+
+    fun cleanup() = synchronized(lock) {
         if (nativeAvailable) runCatching { destroy() }
+        loadedKey = null
+        initialized = false
     }
 }

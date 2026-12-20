@@ -205,6 +205,154 @@ Java_com_kaminari_imagine_Engine_processImage(JNIEnv* env, jobject thiz,
     return result;
 }
 
+// ── YUV <-> RGBA helpers for the on-device video pipeline ────────────────
+// The video path never writes decoded frames to disk: MediaCodec hands us
+// YUV_420_888 planes, we convert in native code, run the same ncnn Vulkan
+// upscaler, and hand RGBA straight back to the encoder's input image.
+
+static inline uint8_t clamp_u8(int v) {
+    return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_kaminari_imagine_Engine_yuvToRgba(JNIEnv* env, jobject,
+                                          jobject yBuf, jint yOff, jint yRow, jint yPix,
+                                          jobject uBuf, jint uOff, jint uRow, jint uPix,
+                                          jobject vBuf, jint vOff, jint vRow, jint vPix,
+                                          jint width, jint height,
+                                          jint cropLeft, jint cropTop) {
+    if (width <= 0 || height <= 0) return nullptr;
+    uint8_t* yBase = (uint8_t*)env->GetDirectBufferAddress(yBuf);
+    uint8_t* uBase = (uint8_t*)env->GetDirectBufferAddress(uBuf);
+    uint8_t* vBase = (uint8_t*)env->GetDirectBufferAddress(vBuf);
+    if (!yBase || !uBase || !vBase) return nullptr;
+    const uint8_t* yPlane = yBase + yOff;
+    const uint8_t* uPlane = uBase + uOff;
+    const uint8_t* vPlane = vBase + vOff;
+
+    jsize outLen = (jsize)((int64_t)width * height * 4);
+    jbyteArray out = env->NewByteArray(outLen);
+    if (!out) return nullptr;
+    uint8_t* dst = (uint8_t*)env->GetPrimitiveArrayCritical(out, nullptr);
+    if (!dst) return nullptr;
+
+    for (int j = 0; j < height; j++) {
+        const uint8_t* yp = yPlane + (size_t)(cropTop + j) * yRow + (size_t)cropLeft * yPix;
+        const uint8_t* up = uPlane + (size_t)((cropTop + j) >> 1) * uRow;
+        const uint8_t* vp = vPlane + (size_t)((cropTop + j) >> 1) * vRow;
+        for (int i = 0; i < width; i++) {
+            int yy = yp[(size_t)i * yPix];
+            int uvx = (cropLeft + i) >> 1;
+            int uu = up[(size_t)uvx * uPix] - 128;
+            int vv = vp[(size_t)uvx * vPix] - 128;
+            int c = yy - 16;
+            if (c < 0) c = 0;
+            int r = (298 * c + 409 * vv + 128) >> 8;
+            int g = (298 * c - 100 * uu - 208 * vv + 128) >> 8;
+            int b = (298 * c + 516 * uu + 128) >> 8;
+            *dst++ = clamp_u8(r);
+            *dst++ = clamp_u8(g);
+            *dst++ = clamp_u8(b);
+            *dst++ = 255;
+        }
+    }
+
+    env->ReleasePrimitiveArrayCritical(out, dst, 0);
+    return out;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_kaminari_imagine_Engine_rgbaToYuv420(JNIEnv* env, jobject,
+                                             jbyteArray rgba, jint width, jint height,
+                                             jboolean semiPlanar) {
+    if (width <= 0 || height <= 0) return nullptr;
+    jsize inLen = env->GetArrayLength(rgba);
+    if ((int64_t)inLen < (int64_t)width * height * 4) return nullptr;
+
+    const int cw = (width + 1) / 2;
+    const int ch = (height + 1) / 2;
+    const int64_t outLen64 = (int64_t)width * height + (int64_t)cw * ch * 2;
+    jbyteArray out = env->NewByteArray((jsize)outLen64);
+    if (!out) return nullptr;
+    uint8_t* dst = (uint8_t*)env->GetPrimitiveArrayCritical(out, nullptr);
+    if (!dst) return nullptr;
+    const uint8_t* src = (const uint8_t*)env->GetByteArrayElements(rgba, nullptr);
+    if (!src) {
+        env->ReleasePrimitiveArrayCritical(out, dst, JNI_ABORT);
+        return nullptr;
+    }
+
+    uint8_t* yOut = dst;
+    uint8_t* uOut = dst + (int64_t)width * height;
+    uint8_t* vOut = uOut + (int64_t)cw * ch;
+
+    for (int j = 0; j < height; j++) {
+        for (int i = 0; i < width; i++) {
+            const uint8_t* p = src + ((size_t)j * width + i) * 4;
+            int r = p[0], g = p[1], b = p[2];
+            int y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
+            yOut[(size_t)j * width + i] = clamp_u8(y);
+            if ((i & 1) == 0 && (j & 1) == 0) {
+                int u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
+                int v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+                int uvIndex = (j >> 1) * cw + (i >> 1);
+                if (semiPlanar) {
+                    uOut[uvIndex * 2] = clamp_u8(u);
+                    uOut[uvIndex * 2 + 1] = clamp_u8(v);
+                } else {
+                    uOut[uvIndex] = clamp_u8(u);
+                    vOut[uvIndex] = clamp_u8(v);
+                }
+            }
+        }
+    }
+
+    env->ReleaseByteArrayElements(rgba, (jbyte*)src, JNI_ABORT);
+    env->ReleasePrimitiveArrayCritical(out, dst, 0);
+    return out;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_kaminari_imagine_Engine_rgbaToImagePlanes(JNIEnv* env, jobject,
+                                                  jbyteArray rgba, jint width, jint height,
+                                                  jobject yBuf, jint yOff, jint yRow, jint yPix,
+                                                  jobject uBuf, jint uOff, jint uRow, jint uPix,
+                                                  jobject vBuf, jint vOff, jint vRow, jint vPix) {
+    if (width <= 0 || height <= 0) return JNI_FALSE;
+    jsize inLen = env->GetArrayLength(rgba);
+    if ((int64_t)inLen < (int64_t)width * height * 4) return JNI_FALSE;
+    uint8_t* yBase = (uint8_t*)env->GetDirectBufferAddress(yBuf);
+    uint8_t* uBase = (uint8_t*)env->GetDirectBufferAddress(uBuf);
+    uint8_t* vBase = (uint8_t*)env->GetDirectBufferAddress(vBuf);
+    if (!yBase || !uBase || !vBase) return JNI_FALSE;
+    uint8_t* yPlane = yBase + yOff;
+    uint8_t* uPlane = uBase + uOff;
+    uint8_t* vPlane = vBase + vOff;
+
+    const uint8_t* src = (const uint8_t*)env->GetPrimitiveArrayCritical(rgba, nullptr);
+    if (!src) return JNI_FALSE;
+
+    for (int j = 0; j < height; j++) {
+        for (int i = 0; i < width; i++) {
+            const uint8_t* p = src + ((size_t)j * width + i) * 4;
+            int r = p[0], g = p[1], b = p[2];
+            int y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
+            yPlane[(size_t)j * yRow + (size_t)i * yPix] = clamp_u8(y);
+            if ((i & 1) == 0 && (j & 1) == 0) {
+                int u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
+                int v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+                size_t uvIndex = (size_t)(j >> 1) * uRow + (size_t)(i >> 1) * uPix;
+                size_t vvIndex = (size_t)(j >> 1) * vRow + (size_t)(i >> 1) * vPix;
+                uPlane[uvIndex] = clamp_u8(u);
+                vPlane[vvIndex] = clamp_u8(v);
+            }
+        }
+    }
+
+    env->ReleasePrimitiveArrayCritical(rgba, (void*)src, JNI_ABORT);
+    return JNI_TRUE;
+}
+
 // cleanup
 extern "C" JNIEXPORT void JNICALL
 Java_com_kaminari_imagine_Engine_destroy(JNIEnv* env, jobject thiz) {

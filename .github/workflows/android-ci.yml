@@ -85,20 +85,23 @@ jobs:
       - name: Write release notes
         run: |
           cat > release-notes.md << 'HEREDOC_END'
-          ## Changes in v1.1.0
+          ## Changes in v1.2.0
 
-          ### Design
-          - App icon now sits beside the Imagine title in the dashboard header
+          ### Video
+          - On-device video upscaling (MediaCodec + ncnn Vulkan)
+          - Foreground service with progress, ETA and cancel
+          - Audio track copied through untouched, saved to Movies/Imagine
 
-          **Full changelog**: https://github.com/kaminarich/imagine/commits/v1.1.0
+          **Full changelog**: https://github.com/kaminarich/imagine/commits/v1.2.0
           HEREDOC_END
 
       - name: Create Release
         id: create_release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
-          name: "Imagine v1.1.0"
+          tag_name: v1.2.0
+          name: "Imagine v1.2.0"
           draft: false
           prerelease: false
           body_path: release-notes.md
