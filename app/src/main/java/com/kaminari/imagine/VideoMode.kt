@@ -121,6 +121,10 @@ internal fun VideoScreen(engineReady: Boolean) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (selectedUri == null) {
+            if (job.running) {
+                VideoProgressCard(job = job, onCancel = { VideoUpscaleService.cancel(context) })
+                Spacer(Modifier.height(14.dp))
+            }
             VideoEmptyState(onPick = { picker.launch(arrayOf("video/*")) })
         } else {
             if (preview != null) {

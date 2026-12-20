@@ -89,16 +89,17 @@ class VideoUpscaleService : Service() {
             }
             ACTION_START -> {
                 if (job?.isActive == true) return START_NOT_STICKY
+                startForegroundNow()
                 val uri = intent.getStringExtra(EXTRA_URI)?.let(Uri::parse)
-                    ?: return START_NOT_STICKY
                 val scale = intent.getIntExtra(EXTRA_SCALE, 0)
                 val modelIndex = intent.getIntExtra(EXTRA_MODEL_INDEX, -1)
                 val model = Engine.MODELS.getOrNull(modelIndex)
-                if (scale !in 2..4 || model == null || model.scale != scale) {
+                if (uri == null || scale !in 2..4 || model == null || model.scale != scale) {
+                    showTerminalNotification("Video upscale failed", "Invalid video job request")
+                    stopSelf()
                     return START_NOT_STICKY
                 }
 
-                startForegroundNow()
                 cancelRequested = false
                 acquireWakeLock()
                 registerThermalListener()

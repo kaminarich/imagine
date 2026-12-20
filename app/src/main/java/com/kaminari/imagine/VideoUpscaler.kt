@@ -11,7 +11,6 @@ import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
-import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -144,6 +143,7 @@ object VideoUpscaler {
                 muxer?.release()
                 muxer = null
                 val saved = publish(temp)
+                temp.delete()
                 success = true
                 val rotation = info?.rotation ?: 0
                 val dw = if (rotation == 90 || rotation == 270) outHeight else outWidth
@@ -540,10 +540,16 @@ object VideoUpscaler {
             }
             val dest = File(dir, name)
             temp.copyTo(dest, overwrite = true)
-            MediaScannerConnection.scanFile(
-                context, arrayOf(dest.absolutePath), arrayOf("video/mp4"), null
-            )
-            return Uri.fromFile(dest)
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, name)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                @Suppress("DEPRECATION")
+                put(MediaStore.Video.Media.DATA, dest.absolutePath)
+            }
+            val target = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Cannot index saved video")
+            return target
         }
 
         // ── Lifecycle ────────────────────────────────────────────────────

@@ -66,7 +66,8 @@ object VideoProbe {
                         videoMime = mime
                         width = format.intOr(MediaFormat.KEY_WIDTH)
                         height = format.intOr(MediaFormat.KEY_HEIGHT)
-                        durationMs = format.longOr(MediaFormat.KEY_DURATION)
+                        // MediaFormat durations are microseconds; the UI uses milliseconds.
+                        durationMs = format.longOr(MediaFormat.KEY_DURATION) / 1000L
                         fps = format.floatOr(MediaFormat.KEY_FRAME_RATE)
                         if (Build.VERSION.SDK_INT >= 23 && format.containsKey(MediaFormat.KEY_ROTATION)) {
                             rotation = format.intOr(MediaFormat.KEY_ROTATION)
@@ -270,6 +271,8 @@ object VideoEncoder {
 
     fun choose(width: Int, height: Int, fps: Float): EncoderChoice? {
         if (width <= 0 || height <= 0) return null
+        // H.264 4:2:0 output is chroma-subsampled; reject odd sizes up front.
+        if (width % 2 != 0 || height % 2 != 0) return null
         val rate = if (fps.isFinite() && fps > 0f) fps.toDouble() else 30.0
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
         for (codec in list.codecInfos) {
