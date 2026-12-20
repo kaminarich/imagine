@@ -251,8 +251,9 @@ Java_com_kaminari_imagine_Engine_yuvToRgba(JNIEnv* env, jobject,
     jsize outLen = (jsize)((int64_t)width * height * 4);
     jbyteArray out = env->NewByteArray(outLen);
     if (!out) return nullptr;
-    uint8_t* dst = (uint8_t*)env->GetPrimitiveArrayCritical(out, nullptr);
-    if (!dst) return nullptr;
+    uint8_t* dstBase = (uint8_t*)env->GetPrimitiveArrayCritical(out, nullptr);
+    if (!dstBase) return nullptr;
+    uint8_t* dst = dstBase;
 
     for (int j = 0; j < height; j++) {
         const uint8_t* yp = yPlane + (size_t)(cropTop + j) * yRow + (size_t)cropLeft * yPix;
@@ -275,7 +276,7 @@ Java_com_kaminari_imagine_Engine_yuvToRgba(JNIEnv* env, jobject,
         }
     }
 
-    env->ReleasePrimitiveArrayCritical(out, dst, 0);
+    env->ReleasePrimitiveArrayCritical(out, dstBase, 0);
     return out;
 }
 
