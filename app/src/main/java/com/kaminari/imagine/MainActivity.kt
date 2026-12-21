@@ -156,6 +156,7 @@ class MainActivity : ComponentActivity() {
     private fun MainScreen() {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
+        var showAbout by remember { mutableStateOf(false) }
 
         val imagePicker = rememberLauncherForActivityResult(
             ActivityResultContracts.GetContent()
@@ -202,12 +203,17 @@ class MainActivity : ComponentActivity() {
                 mode = mode,
                 useCloud = useCloud,
                 gpuReady = engineReady,
-                onEngineChange = { useCloud = it }
+                onEngineChange = { useCloud = it },
+                onAbout = { showAbout = true }
             )
 
             Spacer(Modifier.height(8.dp))
             ModeTabs(mode = mode, onChange = { mode = it })
             Spacer(Modifier.height(12.dp))
+
+            if (showAbout) {
+                AboutSheet(onDismiss = { showAbout = false })
+            }
 
             if (mode == AppMode.Video) {
                 VideoScreen(engineReady = engineReady)
@@ -501,7 +507,8 @@ private fun CompactHeader(
     mode: AppMode,
     useCloud: Boolean,
     gpuReady: Boolean,
-    onEngineChange: (Boolean) -> Unit
+    onEngineChange: (Boolean) -> Unit,
+    onAbout: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -524,6 +531,19 @@ private fun CompactHeader(
             color = TextPrimary,
             fontFamily = FontFamily.Serif
         )
+
+        Spacer(Modifier.width(2.dp))
+        IconButton(
+            onClick = onAbout,
+            modifier = Modifier.size(30.dp)
+        ) {
+            Text(
+                "ⓘ",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextSecondary
+            )
+        }
 
         Spacer(Modifier.weight(1f))
 
